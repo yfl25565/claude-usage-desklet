@@ -1,3 +1,4 @@
+const Cinnamon = imports.gi.Cinnamon;
 const Clutter = imports.gi.Clutter;
 const Gio = imports.gi.Gio;
 const GLib = imports.gi.GLib;
@@ -18,6 +19,7 @@ const ZOOM = 2;         // 連點兩下時放大幾倍
 const LIST_ROWS = 5;    // 單日頁的模型和專案最多各列幾個
 const WEEK_ROWS = 3;    // 整體頁的
 const DOUBLE_CLICK = 400;   // 兩下之間最多隔多久（毫秒）
+const KEY_REPEAT = 150;     // 按住方向鍵時最快多久換一天（毫秒）
 const MOVE = 450;       // 元件移動的動畫長度（毫秒）
 const STAGGER = 220;    // 依序出現的元件，最後一個比第一個晚多久（毫秒）
 const GRID = 10;        // 組件寬高進位到這個的倍數，方便排版
@@ -92,6 +94,8 @@ class ClaudeUsageDesklet extends Desklet.Desklet {
         this._buttons = [];     // 詳細頁的按鈕：[actor, 動作]
         this._lastClick = [null, 0];    // [日期, 時間]，用來判斷連點兩下
         this._deselectTimer = 0;
+        this._lastKey = 0;      // 上次用方向鍵換天的時間
+        this._typingWindow = null;  // 展開前正在打字的視窗
         this._home = null;      // 展開時為了不超出螢幕而移動前的位置
 
         this.settings = new Settings.DeskletSettings(this, metadata.uuid, deskletId);
@@ -114,6 +118,7 @@ class ClaudeUsageDesklet extends Desklet.Desklet {
         this._stack.add_actor(this._frame);
         this._stack.add_actor(this._detail);
         this.setContent(this._stack);
+        this.actor.connect("key-press-event", (actor, event) => this._onKey(event));
 
         const item = new PopupMenu.PopupMenuItem("立即更新");
         item.connect("activate", () => this._refresh(true));
@@ -142,6 +147,7 @@ class ClaudeUsageDesklet extends Desklet.Desklet {
         this._removed = true;
         this._clearDeselect();
         this._stopMotion();
+        this._releaseKeys();
         this.actor.remove_all_transitions();
         this._goHome();
         if (this._proc) this._proc.force_exit();
@@ -164,6 +170,7 @@ class ClaudeUsageDesklet extends Desklet.Desklet {
             return x >= left && x < left + width && y >= top && y < top + height;
         };
         if (this._expanded) {
+            this._grabKeys();       // 中途點過別的視窗的話，鍵盤已經跟過去了
             if (!this._detail.has_allocation()) return;     // 剛換頁還沒排好版，按鈕的位置還不對
             const button = this._buttons.find(isOn);
             if (button) button[0]();
@@ -191,6 +198,44 @@ class ClaudeUsageDesklet extends Desklet.Desklet {
         } else {
             this._select(date);
         }
+    }
+
+    // 展開時讓鍵盤輸入到組件。不鎖住畫面，點別的視窗鍵盤就跟著過去
+    _grabKeys() {
+        if (Main.modalCount) return;
+        if (!this._hasKeys()) {
+            this._typingWindow = global.display.focus_window;
+            global.set_stage_input_mode(Cinnamon.StageInputMode.FOCUSED);
+        }
+        this.actor.grab_key_focus();
+    }
+
+    _hasKeys() {
+        return global.stage_input_mode === Cinnamon.StageInputMode.FOCUSED && global.stage.get_key_focus() === this.actor;
+    }
+
+    // 還給展開前正在打字的視窗
+    _releaseKeys() {
+        const window = this._typingWindow;
+        this._typingWindow = null;
+        if (!this._hasKeys()) return;
+        global.stage.set_key_focus(null);
+        global.set_stage_input_mode(Cinnamon.StageInputMode.NORMAL);
+        if (window && window.get_compositor_private() && !window.minimized && window.showing_on_its_workspace() &&
+            window.located_on_workspace(global.workspace_manager.get_active_workspace()))
+            window.focus(global.get_current_time());
+    }
+
+    // 單日頁用左右鍵換到前後一天
+    _onKey(event) {
+        const step = { [Clutter.KEY_Left]: -1, [Clutter.KEY_KP_Left]: -1, [Clutter.KEY_Right]: 1, [Clutter.KEY_KP_Right]: 1 }[event.get_key_symbol()];
+        if (!step || !this._expanded || this._page !== "day") return Clutter.EVENT_PROPAGATE;
+        const now = event.get_time(), days = this._days(), day = days[days.indexOf(this._shownDay()) + step];
+        if (day && !this._animating && now - this._lastKey >= KEY_REPEAT) {
+            this._lastKey = now;
+            this._open("day", day.date);
+        }
+        return Clutter.EVENT_STOP;
     }
 
     // 用滑鼠事件本身的時間，桌面忙碌、處理得慢時才不會誤判
@@ -280,6 +325,7 @@ class ClaudeUsageDesklet extends Desklet.Desklet {
         const [width, height] = this._small, area = this._workArea();
         this._expandedZoom = Math.min(ZOOM, area.width / width, area.height / height);
         this._expanded = true;
+        this._grabKeys();
         this._detail.show();        // 要先顯示，內容的高度才量得準
         this._renderDetail();
         const [x, y] = [this.actor.x, this.actor.y];
@@ -291,6 +337,7 @@ class ClaudeUsageDesklet extends Desklet.Desklet {
 
     _collapse() {
         this._stopMotion();
+        this._releaseKeys();
         this._frame.show();
         if (this._overviewStale) this._renderOverview();
         const [homeX, homeY] = this._isAtHomeShift() ? this._home.from : [this.actor.x, this.actor.y];
@@ -300,6 +347,7 @@ class ClaudeUsageDesklet extends Desklet.Desklet {
 
     _finishCollapse() {
         this._stopMotion();
+        this._releaseKeys();
         this._expanded = false;
         this._clearTooltips("detail");
         this._buttons = [];
