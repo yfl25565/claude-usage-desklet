@@ -41,6 +41,9 @@ class NoRedirect(urllib.request.HTTPRedirectHandler):
         return None
 
 
+WARNING = 70      # 用到幾 % 變黃色
+
+
 def read_token():
     try:
         oauth = json.loads((CLAUDE_DIR / ".credentials.json").read_text())["claudeAiOauth"]
@@ -111,7 +114,8 @@ def parse(data):
     if not limits:
         raise UsageError("API 沒有回傳額度資料")
     meter = data.get("meter") or {}
-    return {"limits": limits, "warning": meter.get("warning") or 75,
+    # 黃色固定從 WARNING 開始，不用 API 給的 75
+    return {"limits": limits, "warning": WARNING,
             "critical": meter.get("critical") or 90}
 
 
