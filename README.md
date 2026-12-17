@@ -55,3 +55,7 @@ cd claude-usage-desklet
 登入憑證從 `~/.claude/.credentials.json` 讀取，只讀不寫，只會送到 `api.anthropic.com`，不會出現在輸出或快取裡。
 
 這是個人作品，不是 Anthropic 的官方產品。
+
+## 授權
+
+[MIT](LICENSE)
