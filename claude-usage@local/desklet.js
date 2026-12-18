@@ -54,8 +54,8 @@ function periodOf(limit) {
 }
 
 // "今天 19:10"、"12/23（三）13:00"
-function formatMoment(iso) {
-    const time = new Date(Math.round(Date.parse(iso) / 60000) * 60000), now = new Date();
+function formatMoment(iso, at = Date.now()) {
+    const time = new Date(Math.round(Date.parse(iso) / 60000) * 60000), now = new Date(at);
     const clock = [time.getHours(), time.getMinutes()].map(n => String(n).padStart(2, "0")).join(":");
     const days = Math.round((new Date(time).setHours(0, 0, 0, 0) - now.setHours(0, 0, 0, 0)) / 86400000);
     if (days === 0 || days === 1) return `${days ? "明天" : "今天"} ${clock}`;
@@ -68,6 +68,18 @@ function formatDuration(ms) {
     if (d) return `${d} 天 ${h} 小時`;
     if (h) return `${h} 小時 ${m} 分`;
     return `${m} 分`;
+}
+
+// 照目前的速度估計：重置時會用到幾 %，或大約什麼時候用完。left 是離重置還有幾毫秒
+function paceText(percent, left, period, now = Date.now()) {
+    const used = period - left;
+    // 剛開始時樣本太少，估不準
+    if (used < period * 0.1 || left <= 0 || percent <= 0) return "";
+    if (percent >= 100) return "⚠ 已經用完";
+    const estimate = Math.round(percent * period / used);
+    if (estimate < 100) return `照這速度，重置時約 ${estimate}%`;
+    const empty = new Date(now + (100 - percent) * used / percent).toISOString();
+    return `⚠ 照這速度，約 ${formatMoment(empty, now)} 用完`;
 }
 
 class ClaudeUsageDesklet extends Desklet.Desklet {
@@ -887,12 +899,7 @@ class ClaudeUsageDesklet extends Desklet.Desklet {
         if (expired) reset = "已重置，等待更新";
         else if (left !== null) {
             reset = `${formatDuration(left)}後重置（${formatMoment(limit.resets_at)}）`;
-            const elapsed = 1 - left / periodOf(limit);
-            // 剛開始時樣本太少，估不準
-            if (elapsed >= 0.1 && elapsed <= 1 && percent > 0) {
-                const estimate = Math.round(percent / elapsed);
-                pace = estimate >= 100 ? "⚠ 照這速度，重置前會用完" : `照這速度，重置時約 ${estimate}%`;
-            }
+            pace = paceText(percent, left, periodOf(limit));
         }
         this._detail.add_actor(this._row(
             this._tag(this._label(reset, 12, INK_2), "text", `${key}:reset`), this._label(pace, 12, pace.startsWith("⚠") ? WARNING[0] : INK_2), 5));
